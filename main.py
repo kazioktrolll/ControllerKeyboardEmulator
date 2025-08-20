@@ -1,53 +1,18 @@
 from controller import Controller
-from keyboard import press, release
 from time import sleep
-from threading import Thread, Event
-import sys
-
-
-PRESS_CYCLE = 0.1
-
-
-class AxisToKeys:
-    def __init__(self, flag: Event, low_key: str, high_key: str, val_range: tuple[int, int] = (0, 1023)) -> None:
-        self.flag = flag
-        self.low_key = low_key
-        self.high_key = high_key
-        self.val_range = val_range
-        self.cycling = False
-        self.threads = []
-
-    def press_with_rate(self, key: str, rate: float) -> None:
-        if not self.flag.is_set():
-            return
-        press(key)
-        sleep(PRESS_CYCLE * rate)
-        release(key)
-        sleep(PRESS_CYCLE * (1 - rate))
-        self.cycling = False
-
-    def kill_presses(self) -> None:
-        for t in self.threads:
-            t.join()
-
-    def tick(self, value: int) -> None:
-        if self.cycling:
-            return
-        rel_value = value - (self.val_range[1] - self.val_range[0]) / 2
-        key = self.low_key if rel_value < 0 else self.high_key
-        rate = abs(rel_value) / (self.val_range[1] - self.val_range[0]) * 2
-        self.cycling = True
-        t = Thread(target=self.press_with_rate, args=(key, rate)).start()
-        self.threads.append(t)
+from threading import Event
+from tools import AxisToKeysRate, AxisToKeysLevel, PressOnRepeat
 
 
 class Emulator:
     def __init__(self):
         self.controller = Controller(comport='COM5')
         self.flag = Event()
-        self.lx = AxisToKeys(self.flag, 'q', 'e')
-        self.ly = AxisToKeys(self.flag, 'w', 's')
-        self.lz = AxisToKeys(self.flag, 'a', 'd')
+        self.lx = AxisToKeysRate(self.flag, 'a', 'd')
+        self.ly = AxisToKeysRate(self.flag, 'w', 's')
+        self.lz = AxisToKeysRate(self.flag, 'q', 'e')
+        self.boost = PressOnRepeat(self.flag, 'tab', 0.5)
+        self.throttle = AxisToKeysLevel(self.flag, 'ctrl', 'shift', val_range=(30, 950))
 
         while True:
             self.tick()
@@ -64,9 +29,11 @@ class Emulator:
         for event in events:
             if event.object_name == 'jst_L' and event.sub_object_name == 'button':
                 if event.new_value == 1:
-                    press('tab')
+                    self.boost.start()
                 else:
-                    release('tab')
+                    self.boost.stop()
+            if event.object_name == 'knob_L':
+                self.throttle.tick(event.new_value)
 
 if __name__ == '__main__':
     sleep(1)
